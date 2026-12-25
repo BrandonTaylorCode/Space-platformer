@@ -24,6 +24,7 @@ import pygame
 # ---------------------------
 VIRTUAL_WIDTH, VIRTUAL_HEIGHT = 970, 1600
 WORLD_WIDTH = VIRTUAL_WIDTH * 8
+SHOW_TOUCH_CONTROLS = True
 FPS = 60
 MOVE_SPEED = 9.0
 SCROLL_SPEED = 6
@@ -334,7 +335,8 @@ def update_bosses():
         target_x = VIRTUAL_WIDTH - rect.width - 100
         rect.x = max(target_x, rect.x - 3)
         boss["phase"] += 0.025
-        rect.centery = VIRTUAL_HEIGHT // 2 + int(math.sin(boss["phase"]) * 300)
+        bob_range = max(0, min(300, VIRTUAL_HEIGHT // 2 - rect.height // 2 - 40))
+        rect.centery = VIRTUAL_HEIGHT // 2 + int(math.sin(boss["phase"]) * bob_range)
         if rect.right > VIRTUAL_WIDTH:
             continue  # Enter the screen before firing.
         boss["cooldown"] -= 1
@@ -582,22 +584,28 @@ def draw_game(surface, font, small_font, star_layers, moving):
         label = small_font.render(f"+{points}", True, YELLOW)
         surface.blit(label, label.get_rect(center=(x, y)))
     surface.blit(font.render(f"Score: {score}", True, YELLOW), (20, 20))
-    draw_touch_controls(surface, small_font)
+    if SHOW_TOUCH_CONTROLS:
+        draw_touch_controls(surface, small_font)
     for label, x in (("ARROWS / WASD: MOVE", VIRTUAL_WIDTH // 4),
                      ("SHIFT / RIGHT CLICK: FIRE", 3 * VIRTUAL_WIDTH // 4)):
         hint = small_font.render(label, True, WHITE)
         surface.blit(hint, hint.get_rect(center=(x, VIRTUAL_HEIGHT - 50)))
     if game_over:
-        centered_text(surface, font, "GAME OVER", RED, 700)
+        centered_text(surface, font, "GAME OVER", RED, round(VIRTUAL_HEIGHT * 0.44))
+        score_step = min(70, round(VIRTUAL_HEIGHT * 0.06))
         for i, value in enumerate(top):
-            centered_text(surface, font, f"{i + 1}. {value}", YELLOW, 820 + i * 70)
-        centered_text(surface, small_font, "Press SPACE or click/tap to restart", WHITE, 1230)
+            centered_text(surface, font, f"{i + 1}. {value}", YELLOW,
+                          round(VIRTUAL_HEIGHT * 0.51) + i * score_step)
+        centered_text(surface, small_font, "Press SPACE or click/tap to restart", WHITE,
+                      round(VIRTUAL_HEIGHT * 0.82))
         if not score_write_ok:
-            centered_text(surface, small_font, "High scores could not be saved to disk", RED, 1290)
+            centered_text(surface, small_font, "High scores could not be saved to disk", RED,
+                          round(VIRTUAL_HEIGHT * 0.87))
 
 
 def main():
     global explode_snd, boss_snd, laser_snd, enemy_snd, score_saved, top, score_write_ok
+    global VIRTUAL_WIDTH, VIRTUAL_HEIGHT, WORLD_WIDTH, MAX_OBSTACLE_AHEAD, SHOW_TOUCH_CONTROLS
 
     # Initialize only required modules; audio failure is handled separately.
     pygame.display.init()
@@ -613,6 +621,11 @@ def main():
 
     start_space_theme()
     info = pygame.display.Info()
+    desktop_layout = info.current_w >= info.current_h
+    VIRTUAL_WIDTH, VIRTUAL_HEIGHT = (1600, 900) if desktop_layout else (970, 1600)
+    WORLD_WIDTH = VIRTUAL_WIDTH * 8
+    MAX_OBSTACLE_AHEAD = VIRTUAL_WIDTH * 3
+    SHOW_TOUCH_CONTROLS = not desktop_layout
     scale = max(0.1, min(1.0, (info.current_w - 80) / VIRTUAL_WIDTH,
                          (info.current_h - 100) / VIRTUAL_HEIGHT))
     size = (round(VIRTUAL_WIDTH * scale), round(VIRTUAL_HEIGHT * scale))

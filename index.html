@@ -17,8 +17,9 @@
 <script>
 "use strict";
 
-const W = 970;
-const H = 1600;
+const isTouchLayout = navigator.maxTouchPoints > 0 && matchMedia("(pointer: coarse)").matches;
+const W = isTouchLayout ? 970 : 1600;
+const H = isTouchLayout ? 1600 : 900;
 const FPS = 60;
 const MOVE_SPEED = 540;
 const SCROLL_SPEED = 360;
@@ -61,7 +62,7 @@ const stars = [0, 1, 2].map((layer) => {
 });
 
 function resize() {
-  const scale = Math.max(0.1, Math.min(1, (innerWidth - 24) / W, (innerHeight - 24) / H));
+  const scale = Math.max(0.1, Math.min((innerWidth - 24) / W, (innerHeight - 24) / H));
   canvas.style.width = `${Math.round(W * scale)}px`;
   canvas.style.height = `${Math.round(H * scale)}px`;
 }
@@ -260,7 +261,8 @@ function update(dt, mx, my, shooting) {
     const targetX = W - boss.w - 100;
     boss.x = Math.max(targetX, boss.x - 180 * dt);
     boss.phase += 1.5 * dt;
-    boss.y = H / 2 - boss.h / 2 + Math.sin(boss.phase) * 300;
+    const bobRange = Math.max(0, Math.min(300, H / 2 - boss.h / 2 - 40));
+    boss.y = H / 2 - boss.h / 2 + Math.sin(boss.phase) * bobRange;
     if (boss.x + boss.w > W) continue;
     boss.cooldown -= dt;
     if (boss.cooldown <= 0) {
@@ -365,6 +367,7 @@ function drawBoss(boss) {
 }
 
 function drawControls() {
+  if (!isTouchLayout) return;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.font = "bold 23px system-ui, sans-serif";
@@ -420,11 +423,12 @@ function draw() {
   if (gameOver) {
     ctx.fillStyle = "rgba(0,0,0,0.52)"; ctx.fillRect(0, 0, W, H);
     ctx.font = "bold 62px system-ui, sans-serif"; ctx.fillStyle = "#dc3c3c";
-    ctx.fillText("GAME OVER", W / 2, 700);
+    ctx.fillText("GAME OVER", W / 2, H * 0.44);
     ctx.font = "bold 34px system-ui, sans-serif"; ctx.fillStyle = "#ffff64";
-    highScores.forEach((value, i) => ctx.fillText(`${i + 1}. ${value}`, W / 2, 820 + i * 70));
+    const scoreStep = Math.min(70, H * 0.06);
+    highScores.forEach((value, i) => ctx.fillText(`${i + 1}. ${value}`, W / 2, H * 0.51 + i * scoreStep));
     ctx.font = "25px system-ui, sans-serif"; ctx.fillStyle = "#fff";
-    ctx.fillText("Press SPACE or click/tap to restart", W / 2, 1230);
+    ctx.fillText("Press SPACE or click/tap to restart", W / 2, H * 0.82);
   }
 }
 

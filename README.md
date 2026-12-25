@@ -2,6 +2,8 @@
 
 A Python-based space shooter built with Pygame.
 
+The browser-playable edition is in [`index.html`](index.html). It runs without installing Python or Pygame.
+
 Pilot your spacecraft through an asteroid field, destroy incoming obstacles, fight increasingly powerful bosses, and compete for the highest score.
 
 ## Features
@@ -13,8 +15,8 @@ Pilot your spacecraft through an asteroid field, destroy incoming obstacles, fig
 - Enemy projectiles and collision detection
 - Particle explosion effects
 - Synthesized sound effects and original looping space music
-- Desktop keyboard and mouse controls
-- Mobile touchscreen controls
+- Wider landscape playfield on PCs, with touch controls hidden
+- Portrait playfield and four-way touch controls on phones
 - Persistent top-five high-score leaderboard
 
 ## Requirements
@@ -42,21 +44,19 @@ python space_platformer.py
 
 | Input | Action |
 |---|---|
-| Space | Thrust |
+| Arrow keys or WASD | Move in four directions |
 | Left Shift | Fire |
-| Left Mouse Button | Thrust |
 | Right Mouse Button | Fire |
-| Escape | Exit |
-| Touch Left Side | Thrust |
-| Touch Right Side | Fire |
+| Four-way touch pad | Move on touch devices |
+| Touch FIRE button | Fire on touch devices |
+| Space after game over | Restart |
 
-After game over, press Space or click/tap to restart.
+The PC layout shows a wider play area and hides the touch controls. Phones use the portrait layout and show the four-way pad and FIRE button. In the browser edition, click or tap after game over to restart. Press Escape to exit the Python game.
 
 ## Audio
 
-The game generates its own music and sound effects. Optional external sound files can be placed beside the Python file:
+The Python edition generates its own music and sound effects. The browser edition currently runs silently. Optional sound files can be placed beside the Python file:
 
-- `jump.wav`
 - `explode.wav`
 - `boss.wav`
 

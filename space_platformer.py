@@ -245,9 +245,15 @@ def make_asteroid(rect, speed_range, generation=0):
 
 
 def spawn_asteroid(screen_x):
-    height = random.randint(160, 340)
+    if VIRTUAL_WIDTH >= VIRTUAL_HEIGHT:
+        height_min = round(VIRTUAL_HEIGHT * 0.10)
+        height_max = round(VIRTUAL_HEIGHT * 0.21)
+        margin = round(VIRTUAL_HEIGHT * 0.07)
+    else:
+        height_min, height_max, margin = 160, 340, 120
+    height = random.randint(height_min, height_max)
     width = int(height * random.uniform(0.8, 1.0))
-    y = random.randint(120, VIRTUAL_HEIGHT - height - 120)
+    y = random.randint(margin, VIRTUAL_HEIGHT - height - margin)
     return make_asteroid(pygame.Rect(screen_x, y, width, height), (1.5, 3))
 
 
@@ -395,8 +401,14 @@ def update_game(move_x, move_y, shooting):
 
         while last_obstacle_x < scroll_x + MAX_OBSTACLE_AHEAD:
             # New objects already include this step's scroll in their position.
-            obstacles.append(spawn_asteroid(last_obstacle_x - scroll_x))
-            last_obstacle_x += random.randint(150, 250)
+            asteroid = spawn_asteroid(last_obstacle_x - scroll_x)
+            obstacles.append(asteroid)
+            if VIRTUAL_WIDTH >= VIRTUAL_HEIGHT:
+                gap = asteroid["rect"].width * 0.16 + random.uniform(
+                    VIRTUAL_WIDTH * 0.025, VIRTUAL_WIDTH * 0.05)
+                last_obstacle_x += asteroid["rect"].width + round(gap)
+            else:
+                last_obstacle_x += random.randint(150, 250)
 
         update_player_bullets()
         while score >= last_boss_score + BOSS_SCORE_INTERVAL:
@@ -622,7 +634,11 @@ def main():
     start_space_theme()
     info = pygame.display.Info()
     desktop_layout = info.current_w >= info.current_h
-    VIRTUAL_WIDTH, VIRTUAL_HEIGHT = (1600, 900) if desktop_layout else (970, 1600)
+    if desktop_layout:
+        VIRTUAL_HEIGHT = 900
+        VIRTUAL_WIDTH = max(1200, round(VIRTUAL_HEIGHT * info.current_w / max(1, info.current_h)))
+    else:
+        VIRTUAL_WIDTH, VIRTUAL_HEIGHT = 970, 1600
     WORLD_WIDTH = VIRTUAL_WIDTH * 8
     MAX_OBSTACLE_AHEAD = VIRTUAL_WIDTH * 3
     SHOW_TOUCH_CONTROLS = not desktop_layout

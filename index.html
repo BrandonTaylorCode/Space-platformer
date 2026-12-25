@@ -18,8 +18,11 @@
 "use strict";
 
 const isTouchLayout = navigator.maxTouchPoints > 0 && matchMedia("(pointer: coarse)").matches;
-const W = isTouchLayout ? 970 : 1600;
 const H = isTouchLayout ? 1600 : 900;
+function desktopViewWidth() {
+  return Math.max(1200, Math.round(H * innerWidth / Math.max(1, innerHeight)));
+}
+let W = isTouchLayout ? 970 : desktopViewWidth();
 const FPS = 60;
 const MOVE_SPEED = 540;
 const SCROLL_SPEED = 360;
@@ -50,18 +53,30 @@ const touchButtons = {
 const touchRadius = 54;
 const fireArea = { x: 700, y: 1300, w: 210, h: 190 };
 
-const stars = [0, 1, 2].map((layer) => {
-  const count = 300;
-  const items = [];
-  for (let i = 0; i < count; i++) {
-    items.push({ x: Math.random() * W * 8, y: Math.random() * H,
-      r: 2 + Math.random() * 4 });
-  }
-  return { items, speed: [0.3, 0.6, 1][layer],
-    color: ["#f5f5f5", "#c8c8ff", "#ffff64"][layer] };
-});
+function makeStarLayers() {
+  return [0, 1, 2].map((layer) => {
+    const count = 300;
+    const items = [];
+    for (let i = 0; i < count; i++) {
+      items.push({ x: Math.random() * W * 8, y: Math.random() * H,
+        r: 2 + Math.random() * 4 });
+    }
+    return { items, speed: [0.3, 0.6, 1][layer],
+      color: ["#f5f5f5", "#c8c8ff", "#ffff64"][layer] };
+  });
+}
+let stars = makeStarLayers();
 
 function resize() {
+  if (!isTouchLayout) {
+    const nextW = desktopViewWidth();
+    if (nextW !== W) {
+      W = nextW;
+      canvas.width = W;
+      stars = makeStarLayers();
+      if (player) player.x = Math.min(player.x, W - player.w);
+    }
+  }
   const scale = Math.max(0.1, Math.min((innerWidth - 24) / W, (innerHeight - 24) / H));
   canvas.style.width = `${Math.round(W * scale)}px`;
   canvas.style.height = `${Math.round(H * scale)}px`;
@@ -121,9 +136,10 @@ function makeAsteroid(x, y, w, h, generation = 0) {
 }
 
 function spawnAsteroid(screenX) {
-  const h = random(160, 340);
+  const h = random(isTouchLayout ? 160 : H * 0.10, isTouchLayout ? 340 : H * 0.21);
   const w = h * random(0.8, 1);
-  return makeAsteroid(screenX, random(120, H - h - 120), w, h);
+  const margin = isTouchLayout ? 120 : H * 0.07;
+  return makeAsteroid(screenX, random(margin, H - h - margin), w, h);
 }
 
 function asteroidPoints(a) {
@@ -219,8 +235,10 @@ function update(dt, mx, my, shooting) {
   }
   obstacles = obstacles.filter((a) => a.x + a.w >= -400 && a.y + a.h >= -400 && a.y <= H + 400);
   while (lastObstacleX < scrollX + W * 3) {
-    obstacles.push(spawnAsteroid(lastObstacleX - scrollX));
-    lastObstacleX += random(150, 250);
+    const asteroid = spawnAsteroid(lastObstacleX - scrollX);
+    obstacles.push(asteroid);
+    const gap = isTouchLayout ? random(150, 250) : asteroid.w * 0.16 + random(W * 0.025, W * 0.05);
+    lastObstacleX += asteroid.w + gap;
   }
 
   const remaining = [];

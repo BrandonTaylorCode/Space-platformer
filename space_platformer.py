@@ -1,10 +1,10 @@
 """Space Platformer -- standalone version for VS Code or any Python editor.
 
 Install pygame in your selected Python environment, then run this file.
-Controls: Space / left mouse = thrust; Left Shift / right mouse = shoot.
-Touch: hold the left half to thrust and the right half to fire. Use both together.
+Controls: Arrow keys / WASD = move in four directions; Left Shift / right mouse = shoot.
+Touch: use the four-way pad on the lower left and FIRE on the lower right.
 After game over, press Space or click/tap to restart. Escape closes the game.
-Optional jump.wav, explode.wav and boss.wav belong beside this file.
+Optional explode.wav and boss.wav belong beside this file.
 High scores are saved to highscores.txt beside this file.
 """
 
@@ -25,9 +25,7 @@ import pygame
 VIRTUAL_WIDTH, VIRTUAL_HEIGHT = 970, 1600
 WORLD_WIDTH = VIRTUAL_WIDTH * 8
 FPS = 60
-GRAVITY = 0.44
-THRUST = -1.0
-MAX_FALL_SPEED = 24
+MOVE_SPEED = 9.0
 SCROLL_SPEED = 6
 BULLET_SPEED = 15
 BOSS_BULLET_SPEED = 10
@@ -51,7 +49,7 @@ PURPLE = (160, 80, 255)
 BASE_DIR = Path(__file__).resolve().parent
 HIGHSCORE_FILE = BASE_DIR / "highscores.txt"
 TOP_SCORES = 5
-jump_snd = explode_snd = boss_snd = laser_snd = enemy_snd = None
+explode_snd = boss_snd = laser_snd = enemy_snd = None
 
 
 def load_sound(name):
@@ -178,18 +176,37 @@ def generate_starfield(count):
              random.randint(2, 6)] for _ in range(count)]
 
 
+TOUCH_BUTTONS = {
+    "up": (150, 1320),
+    "left": (80, 1390),
+    "right": (220, 1390),
+    "down": (150, 1460),
+}
+TOUCH_BUTTON_RADIUS = 54
+TOUCH_FIRE_RECT = pygame.Rect(700, 1300, 210, 190)
+
+
+def touch_action_at(x, y):
+    for action, (cx, cy) in TOUCH_BUTTONS.items():
+        if (x - cx) ** 2 + (y - cy) ** 2 <= TOUCH_BUTTON_RADIUS ** 2:
+            return action
+    if TOUCH_FIRE_RECT.collidepoint(round(x), round(y)):
+        return "fire"
+    return None
+
+
 # ---------------------------
 # Game state
 # ---------------------------
 def reset_game():
-    global player, player_y, velocity_y, obstacles, bosses, bullets, boss_bullets
+    global player, player_x, player_y, obstacles, bosses, bullets, boss_bullets
     global particles, point_labels, score, game_over, scroll_x, last_obstacle_x
     global last_boss_score, player_cooldown, camera_shake, score_saved
     global top, score_write_ok
 
     player = pygame.Rect(240, VIRTUAL_HEIGHT // 2, 120, 80)
+    player_x = float(player.x)
     player_y = float(player.y)
-    velocity_y = 0.0
     scroll_x = 0
     obstacles, bosses, bullets, boss_bullets, particles = [], [], [], [], []
     point_labels = []
@@ -340,9 +357,9 @@ def update_bosses():
     boss_bullets[:] = [shot for shot in boss_bullets if bounds.colliderect(shot["rect"])]
 
 
-def update_game(thrusting, shooting):
-    """Advance one 1/60-second physics step, independent of rendering."""
-    global velocity_y, player_y, scroll_x, score, player_cooldown
+def update_game(move_x, move_y, shooting):
+    """Advance one 1/60-second movement step, independent of rendering."""
+    global player_x, player_y, scroll_x, score, player_cooldown
     global last_obstacle_x, last_boss_score, camera_shake
 
     camera_shake = max(0, camera_shake - 1)
@@ -354,9 +371,13 @@ def update_game(thrusting, shooting):
             bullets.append(pygame.Rect(player.right, player.centery - 2, 12, 4))
             player_cooldown = PLAYER_FIRE_COOLDOWN
 
-        velocity_y = min(velocity_y + (THRUST if thrusting else GRAVITY), MAX_FALL_SPEED)
-        player_y += velocity_y
-        player.y = round(player_y)
+        if move_x or move_y:
+            magnitude = math.hypot(move_x, move_y)
+            player_x += move_x / magnitude * MOVE_SPEED
+            player_y += move_y / magnitude * MOVE_SPEED
+        player_x = max(0.0, min(VIRTUAL_WIDTH - player.width, player_x))
+        player_y = max(0.0, min(VIRTUAL_HEIGHT - player.height, player_y))
+        player.topleft = (round(player_x), round(player_y))
         scroll_x += SCROLL_SPEED
 
 
@@ -398,7 +419,7 @@ def update_game(thrusting, shooting):
 # ---------------------------
 # Drawing
 # ---------------------------
-def draw_spaceship(surface, rect, thrusting=False):
+def draw_spaceship(surface, rect, moving=False):
     # Hull coordinates use a 120 by 80 plan view, with the nose facing right.
     def panel(color, vertices):
         points = [(rect.left + round(x * rect.w / 120),
@@ -418,7 +439,7 @@ def draw_spaceship(surface, rect, thrusting=False):
         mirrored((179, 191, 195), [(10, 11), (46, 11), (55, 15), (10, 15)])
         mirrored((38, 45, 56), [(4, 10), (12, 10), (12, 21), (4, 21)])
         mirrored((98, 208, 243), [(3, 12), (6, 12), (6, 19), (3, 19)])
-        if thrusting:
+        if moving:
             length = 21 + round(4 * math.sin(pygame.time.get_ticks() * 0.024))
             mirrored((50, 139, 241), [(3, 11), (-length, 16), (3, 21)])
             mirrored((194, 250, 255), [(3, 13), (-length // 2, 16), (3, 19)])
@@ -521,7 +542,19 @@ def draw_boss(surface, boss):
                      (rect.left, rect.centery + 7), 4)
 
 
-def draw_game(surface, font, small_font, star_layers, thrusting):
+def draw_touch_controls(surface, small_font):
+    for action, center in TOUCH_BUTTONS.items():
+        pygame.draw.circle(surface, (25, 42, 65), center, TOUCH_BUTTON_RADIUS)
+        pygame.draw.circle(surface, (98, 142, 184), center, TOUCH_BUTTON_RADIUS, 4)
+        label = small_font.render(action.upper(), True, WHITE)
+        surface.blit(label, label.get_rect(center=center))
+    pygame.draw.rect(surface, (25, 42, 65), TOUCH_FIRE_RECT, border_radius=24)
+    pygame.draw.rect(surface, (208, 91, 91), TOUCH_FIRE_RECT, width=4, border_radius=24)
+    label = small_font.render("FIRE", True, WHITE)
+    surface.blit(label, label.get_rect(center=TOUCH_FIRE_RECT.center))
+
+
+def draw_game(surface, font, small_font, star_layers, moving):
     surface.fill(BLACK)
     for layer in star_layers:
         for star_x, star_y, radius in layer["stars"]:
@@ -544,13 +577,14 @@ def draw_game(surface, font, small_font, star_layers, thrusting):
         pygame.draw.ellipse(surface, RED, shot["rect"])
     for particle in particles:
         pygame.draw.circle(surface, ORANGE, (round(particle["x"]), round(particle["y"])), 3)
-    draw_spaceship(surface, player, thrusting and not game_over)
+    draw_spaceship(surface, player, moving and not game_over)
     for x, y, points, _ in point_labels:
         label = small_font.render(f"+{points}", True, YELLOW)
         surface.blit(label, label.get_rect(center=(x, y)))
     surface.blit(font.render(f"Score: {score}", True, YELLOW), (20, 20))
-    for label, x in (("LEFT: THRUST", VIRTUAL_WIDTH // 4),
-                     ("RIGHT: FIRE", 3 * VIRTUAL_WIDTH // 4)):
+    draw_touch_controls(surface, small_font)
+    for label, x in (("ARROWS / WASD: MOVE", VIRTUAL_WIDTH // 4),
+                     ("SHIFT / RIGHT CLICK: FIRE", 3 * VIRTUAL_WIDTH // 4)):
         hint = small_font.render(label, True, WHITE)
         surface.blit(hint, hint.get_rect(center=(x, VIRTUAL_HEIGHT - 50)))
     if game_over:
@@ -563,7 +597,7 @@ def draw_game(surface, font, small_font, star_layers, thrusting):
 
 
 def main():
-    global jump_snd, explode_snd, boss_snd, laser_snd, enemy_snd, score_saved, top, score_write_ok
+    global explode_snd, boss_snd, laser_snd, enemy_snd, score_saved, top, score_write_ok
 
     # Initialize only required modules; audio failure is handled separately.
     pygame.display.init()
@@ -572,7 +606,6 @@ def main():
         pygame.mixer.init()
     except pygame.error as error:
         print(f"Audio unavailable; continuing without sound: {error}")
-    jump_snd = load_sound("jump.wav") or synth_effect(85, 170, 0.25, 0.65, 0.32)
     explode_snd = load_sound("explode.wav") or synth_effect(160, 42, 0.32, 0.83, 0.55)
     boss_snd = load_sound("boss.wav") or synth_effect(460, 105, 0.85, 0.08, 0.34)
     laser_snd = synth_effect(1150, 320, 0.08, 0.03, 0.09)
@@ -597,9 +630,11 @@ def main():
     reset_game()
     running = True
     held_keys = set()
-    fingers = {}  # Keep each thumb on its original control until it lifts.
-    tap_thrust = tap_fire = False
-    mouse_thrust = mouse_shoot = was_thrusting = False
+    fingers = {}
+    tap_actions = set()
+    mouse_action = None
+    mouse_down = False
+    mouse_shoot = False
     accumulator = 0.0
     step = 1.0 / FPS
 
@@ -618,49 +653,74 @@ def main():
                 held_keys.discard(event.key)
             elif event.type == pygame.MOUSEBUTTONDOWN and not getattr(event, "touch", False):
                 if event.button == 1:
-                    mouse_thrust = True
+                    mouse_down = True
+                    mouse_action = touch_action_at(
+                        event.pos[0] * VIRTUAL_WIDTH / size[0],
+                        event.pos[1] * VIRTUAL_HEIGHT / size[1])
                     restart = True
                 elif event.button == 3:
                     mouse_shoot = True
+            elif event.type == pygame.MOUSEMOTION and mouse_down:
+                mouse_action = touch_action_at(
+                    event.pos[0] * VIRTUAL_WIDTH / size[0],
+                    event.pos[1] * VIRTUAL_HEIGHT / size[1])
             elif event.type == pygame.MOUSEBUTTONUP and not getattr(event, "touch", False):
                 if event.button == 1:
-                    mouse_thrust = False
+                    mouse_down = False
+                    mouse_action = None
                 elif event.button == 3:
                     mouse_shoot = False
             elif event.type == pygame.FINGERDOWN:
-                action = "thrust" if event.x < 0.5 else "fire"
+                action = touch_action_at(event.x * VIRTUAL_WIDTH, event.y * VIRTUAL_HEIGHT)
                 fingers[event.touch_id, event.finger_id] = action
-                tap_thrust |= action == "thrust"
-                tap_fire |= action == "fire"
+                if action is not None:
+                    tap_actions.add(action)
                 restart = True
+            elif event.type == pygame.FINGERMOTION:
+                key = (event.touch_id, event.finger_id)
+                if key in fingers:
+                    fingers[key] = touch_action_at(event.x * VIRTUAL_WIDTH, event.y * VIRTUAL_HEIGHT)
             elif event.type == pygame.FINGERUP:
                 fingers.pop((event.touch_id, event.finger_id), None)
             elif event.type == pygame.WINDOWFOCUSLOST:
                 held_keys.clear()
                 fingers.clear()
-                tap_thrust = tap_fire = False
-                mouse_thrust = mouse_shoot = False
+                tap_actions.clear()
+                mouse_action = None
+                mouse_down = mouse_shoot = False
             if game_over and restart:
                 reset_game()
                 accumulator = 0.0
-                was_thrusting = False
+                moving = False
 
         if not running:
             break
-        thrusting = mouse_thrust or "thrust" in fingers.values() or pygame.K_SPACE in held_keys
-        shooting = mouse_shoot or "fire" in fingers.values() or pygame.K_LSHIFT in held_keys
-        if thrusting and not was_thrusting and not game_over:
-            play_sound(jump_snd)
-        was_thrusting = thrusting
+        touch_actions = {action for action in fingers.values() if action is not None}
+        if mouse_action is not None:
+            touch_actions.add(mouse_action)
+        touch_actions.update(tap_actions)
+        move_left = (pygame.K_LEFT in held_keys or pygame.K_a in held_keys
+                     or "left" in touch_actions)
+        move_right = (pygame.K_RIGHT in held_keys or pygame.K_d in held_keys
+                      or "right" in touch_actions)
+        move_up = (pygame.K_UP in held_keys or pygame.K_w in held_keys
+                   or "up" in touch_actions)
+        move_down = (pygame.K_DOWN in held_keys or pygame.K_s in held_keys
+                     or "down" in touch_actions)
+        move_x = int(move_right) - int(move_left)
+        move_y = int(move_down) - int(move_up)
+        moving = bool(move_x or move_y)
+        shooting = (mouse_shoot or "fire" in touch_actions
+                    or pygame.K_LSHIFT in held_keys)
         while accumulator >= step:
-            update_game(thrusting or tap_thrust, shooting or tap_fire)
-            tap_thrust = tap_fire = False
+            update_game(move_x, move_y, shooting)
+            tap_actions.clear()
             accumulator -= step
         if game_over and not score_saved:
             top, score_write_ok = save_highscore(score)
             score_saved = True
 
-        draw_game(surface, font, small_font, star_layers, thrusting)
+        draw_game(surface, font, small_font, star_layers, moving)
         shake_x = random.randint(-camera_shake, camera_shake) if camera_shake else 0
         shake_y = random.randint(-camera_shake, camera_shake) if camera_shake else 0
         screen.fill(BLACK)

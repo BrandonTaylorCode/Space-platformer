@@ -1,0 +1,508 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <title>Space Platformer</title>
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #000; }
+    body { display: grid; place-items: center; font-family: system-ui, sans-serif; }
+    canvas { display: block; touch-action: none; outline: none; }
+  </style>
+</head>
+<body>
+<canvas id="game" aria-label="Space Platformer game"></canvas>
+<script>
+"use strict";
+
+const W = 970;
+const H = 1600;
+const FPS = 60;
+const MOVE_SPEED = 540;
+const SCROLL_SPEED = 360;
+const BULLET_SPEED = 900;
+const BOSS_BULLET_SPEED = 600;
+const FIRE_INTERVAL = 8 / FPS;
+const BOSS_INTERVAL = 2500;
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+canvas.width = W;
+canvas.height = H;
+
+const keys = new Set();
+const pointers = new Map();
+const heldActions = new Set();
+let mouseFire = false;
+let lastTime = 0;
+let accumulator = 0;
+let player, scrollX, score, obstacles, bosses, bullets, bossBullets, particles, labels;
+let lastObstacleX, lastBossScore, fireTimer, gameOver, highScores;
+
+const touchButtons = {
+  up: [150, 1320],
+  left: [80, 1390],
+  right: [220, 1390],
+  down: [150, 1460]
+};
+const touchRadius = 54;
+const fireArea = { x: 700, y: 1300, w: 210, h: 190 };
+
+const stars = [0, 1, 2].map((layer) => {
+  const count = 300;
+  const items = [];
+  for (let i = 0; i < count; i++) {
+    items.push({ x: Math.random() * W * 8, y: Math.random() * H,
+      r: 2 + Math.random() * 4 });
+  }
+  return { items, speed: [0.3, 0.6, 1][layer],
+    color: ["#f5f5f5", "#c8c8ff", "#ffff64"][layer] };
+});
+
+function resize() {
+  const scale = Math.max(0.1, Math.min(1, (innerWidth - 24) / W, (innerHeight - 24) / H));
+  canvas.style.width = `${Math.round(W * scale)}px`;
+  canvas.style.height = `${Math.round(H * scale)}px`;
+}
+addEventListener("resize", resize);
+resize();
+
+function getScores() {
+  try {
+    const values = JSON.parse(localStorage.getItem("space-platformer-scores") || "[]");
+    return values.filter(Number.isFinite).filter((n) => n >= 0).sort((a, b) => b - a).slice(0, 5);
+  } catch { return []; }
+}
+
+function saveScore(value) {
+  highScores = [...highScores, value].sort((a, b) => b - a).slice(0, 5);
+  try { localStorage.setItem("space-platformer-scores", JSON.stringify(highScores)); }
+  catch { /* The game still works if browser storage is disabled. */ }
+}
+
+function resetGame() {
+  player = { x: 240, y: H / 2, w: 120, h: 80 };
+  scrollX = 0;
+  score = 0;
+  obstacles = [];
+  bosses = [];
+  bullets = [];
+  bossBullets = [];
+  particles = [];
+  labels = [];
+  lastObstacleX = W;
+  lastBossScore = 0;
+  fireTimer = 0;
+  gameOver = false;
+  highScores = getScores();
+}
+
+function random(min, max) { return min + Math.random() * (max - min); }
+
+function makeAsteroid(x, y, w, h, generation = 0) {
+  const sides = Math.floor(random(8, 14));
+  const shape = [];
+  for (let i = 0; i < sides; i++) {
+    const angle = (i + random(-0.18, 0.18)) * Math.PI * 2 / sides;
+    shape.push([Math.cos(angle) * w / 2 * random(0.85, 1.15),
+      Math.sin(angle) * h / 2 * random(0.9, 1.1)]);
+  }
+  const angle = random(0, Math.PI * 2);
+  return { x, y, w, h, vx: Math.cos(angle) * random(90, 180),
+    vy: Math.sin(angle) * random(90, 180), rot: random(0, Math.PI * 2),
+    rotSpeed: random(-1.8, 1.8), shape, generation,
+    color: ["#b56c3b", "#9f7452", "#ad8560"][Math.floor(random(0, 3))],
+    craters: Array.from({ length: Math.floor(random(2, 6)) }, () => ({
+      x: random(-0.23, 0.23) * w, y: random(-0.23, 0.23) * h,
+      r: random(0.04, 0.09) * Math.min(w, h)
+    })) };
+}
+
+function spawnAsteroid(screenX) {
+  const h = random(160, 340);
+  const w = h * random(0.8, 1);
+  return makeAsteroid(screenX, random(120, H - h - 120), w, h);
+}
+
+function asteroidPoints(a) {
+  const c = Math.cos(a.rot), s = Math.sin(a.rot);
+  return a.shape.map(([x, y]) => [a.x + a.w / 2 + x * c - y * s,
+    a.y + a.h / 2 + x * s + y * c]);
+}
+
+function pointInPolygon(x, y, points) {
+  let inside = false;
+  for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
+    const [xi, yi] = points[i], [xj, yj] = points[j];
+    if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
+function orientation(a, b, c) {
+  return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+}
+
+function segmentsCross(a, b, c, d) {
+  const o1 = orientation(a, b, c), o2 = orientation(a, b, d);
+  const o3 = orientation(c, d, a), o4 = orientation(c, d, b);
+  return o1 * o2 <= 0 && o3 * o4 <= 0;
+}
+
+function polygonHitsRect(points, rect) {
+  const corners = [[rect.x, rect.y], [rect.x + rect.w, rect.y],
+    [rect.x + rect.w, rect.y + rect.h], [rect.x, rect.y + rect.h]];
+  if (points.some(([x, y]) => x >= rect.x && x <= rect.x + rect.w && y >= rect.y && y <= rect.y + rect.h)) return true;
+  if (corners.some(([x, y]) => pointInPolygon(x, y, points))) return true;
+  const edges = [[corners[0], corners[1]], [corners[1], corners[2]],
+    [corners[2], corners[3]], [corners[3], corners[0]]];
+  for (let i = 0; i < points.length; i++) {
+    const a = points[i], b = points[(i + 1) % points.length];
+    if (edges.some(([c, d]) => segmentsCross(a, b, c, d))) return true;
+  }
+  return false;
+}
+
+function asteroidHit(a, rect) {
+  if (Math.abs(a.x + a.w / 2 - (rect.x + rect.w / 2)) > Math.max(a.w, a.h) + rect.w) return false;
+  return polygonHitsRect(asteroidPoints(a), rect);
+}
+
+function burst(x, y, count = 24) {
+  for (let i = 0; i < count; i++) {
+    particles.push({ x, y, vx: random(-300, 300), vy: random(-300, 300), life: 0.5 });
+  }
+}
+
+function breakup(a) {
+  if (a.generation >= 2) return;
+  const pieces = Math.floor(random(2, 5));
+  for (let i = 0; i < pieces; i++) {
+    const w = a.w * random(0.3, 0.6), h = a.h * random(0.3, 0.6);
+    if (Math.min(w, h) < 48) continue;
+    obstacles.push(makeAsteroid(a.x + random(-w / 2, w / 2), a.y + random(-h / 2, h / 2), w, h, a.generation + 1));
+  }
+}
+
+function spawnBoss() {
+  const hp = 20 + Math.floor(scrollX / 2500) * 5;
+  bosses.push({ x: W + 200, y: H / 2 - 220, w: 140, h: 440,
+    hp, maxHp: hp, cooldown: 1.5, phase: 0 });
+}
+
+function update(dt, mx, my, shooting) {
+  if (gameOver) {
+    for (const p of particles) { p.x += p.vx * dt; p.y += p.vy * dt; p.life -= dt; }
+    particles = particles.filter((p) => p.life > 0);
+    return;
+  }
+  if (mx || my) {
+    const length = Math.hypot(mx, my);
+    player.x += mx / length * MOVE_SPEED * dt;
+    player.y += my / length * MOVE_SPEED * dt;
+  }
+  player.x = Math.max(0, Math.min(W - player.w, player.x));
+  player.y = Math.max(0, Math.min(H - player.h, player.y));
+  scrollX += SCROLL_SPEED * dt;
+  fireTimer = Math.max(0, fireTimer - dt);
+  if (shooting && fireTimer <= 0) {
+    bullets.push({ x: player.x + player.w, y: player.y + player.h / 2 - 2, w: 12, h: 4 });
+    fireTimer = FIRE_INTERVAL;
+  }
+
+  for (const a of obstacles) {
+    a.x += (a.vx - SCROLL_SPEED) * dt;
+    a.y += a.vy * dt + 45 * Math.sin(performance.now() / 550 + a.x * 0.01) * dt;
+    a.rot += a.rotSpeed * dt;
+  }
+  obstacles = obstacles.filter((a) => a.x + a.w >= -400 && a.y + a.h >= -400 && a.y <= H + 400);
+  while (lastObstacleX < scrollX + W * 3) {
+    obstacles.push(spawnAsteroid(lastObstacleX - scrollX));
+    lastObstacleX += random(150, 250);
+  }
+
+  const remaining = [];
+  for (const shot of bullets) {
+    shot.x += BULLET_SPEED * dt;
+    let used = false;
+    const ai = obstacles.findIndex((a) => asteroidHit(a, shot));
+    if (ai !== -1) {
+      const a = obstacles.splice(ai, 1)[0];
+      burst(shot.x, shot.y);
+      const points = Math.max(1, Math.round(10000 / Math.sqrt(a.w * a.h)));
+      score += points;
+      labels.push({ x: shot.x, y: shot.y, text: `+${points}`, life: 0.8 });
+      breakup(a);
+      used = true;
+    }
+    if (!used) {
+      const bi = bosses.findIndex((b) => polygonHitsRect([
+        [b.x, b.y], [b.x + b.w, b.y], [b.x + b.w, b.y + b.h], [b.x, b.y + b.h]
+      ], shot));
+      if (bi !== -1) {
+        const b = bosses[bi];
+        b.hp--;
+        burst(shot.x, shot.y, 5);
+        if (b.hp <= 0) { bosses.splice(bi, 1); burst(b.x + b.w / 2, b.y + b.h / 2, 40); }
+        used = true;
+      }
+    }
+    if (!used && shot.x < W) remaining.push(shot);
+  }
+  bullets = remaining;
+
+  while (score >= lastBossScore + BOSS_INTERVAL) {
+    spawnBoss();
+    lastBossScore += BOSS_INTERVAL;
+  }
+  for (const boss of bosses) {
+    const targetX = W - boss.w - 100;
+    boss.x = Math.max(targetX, boss.x - 180 * dt);
+    boss.phase += 1.5 * dt;
+    boss.y = H / 2 - boss.h / 2 + Math.sin(boss.phase) * 300;
+    if (boss.x + boss.w > W) continue;
+    boss.cooldown -= dt;
+    if (boss.cooldown <= 0) {
+      const sx = boss.x, sy = boss.y + boss.h / 2;
+      const px = player.x + player.w / 2, py = player.y + player.h / 2;
+      const length = Math.hypot(px - sx, py - sy) || 1;
+      bossBullets.push({ x: sx, y: sy, vx: (px - sx) / length * BOSS_BULLET_SPEED,
+        vy: (py - sy) / length * BOSS_BULLET_SPEED, r: 8 });
+      boss.cooldown = 1.5;
+    }
+  }
+  for (const shot of bossBullets) { shot.x += shot.vx * dt; shot.y += shot.vy * dt; }
+  bossBullets = bossBullets.filter((s) => s.x > -100 && s.x < W + 100 && s.y > -100 && s.y < H + 100);
+
+  const hitbox = { x: player.x + player.w * 0.15, y: player.y + player.h * 0.15,
+    w: player.w * 0.7, h: player.h * 0.7 };
+  if (obstacles.some((a) => asteroidHit(a, hitbox))
+      || bosses.some((b) => hitbox.x < b.x + b.w && hitbox.x + hitbox.w > b.x && hitbox.y < b.y + b.h && hitbox.y + hitbox.h > b.y)
+      || bossBullets.some((s) => s.x > hitbox.x && s.x < hitbox.x + hitbox.w && s.y > hitbox.y && s.y < hitbox.y + hitbox.h)) {
+    gameOver = true;
+    burst(player.x + player.w / 2, player.y + player.h / 2, 32);
+    saveScore(score);
+  }
+  for (const p of particles) { p.x += p.vx * dt; p.y += p.vy * dt; p.life -= dt; }
+  particles = particles.filter((p) => p.life > 0);
+  for (const label of labels) { label.y -= 60 * dt; label.life -= dt; }
+  labels = labels.filter((label) => label.life > 0);
+}
+
+function polygon(points, fill, stroke = null, lineWidth = 1) {
+  ctx.beginPath();
+  ctx.moveTo(points[0][0], points[0][1]);
+  for (let i = 1; i < points.length; i++) ctx.lineTo(points[i][0], points[i][1]);
+  ctx.closePath();
+  ctx.fillStyle = fill;
+  ctx.fill();
+  if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lineWidth; ctx.stroke(); }
+}
+
+function drawShip(moving) {
+  ctx.save();
+  ctx.translate(player.x, player.y);
+  if (moving) {
+    ctx.fillStyle = "#328bf1";
+    polygon([[3, 11], [-31, 16], [3, 21]], "#328bf1");
+    polygon([[3, 13], [-16, 16], [3, 19]], "#c2faff");
+    polygon([[3, 51], [-31, 56], [3, 61]], "#328bf1");
+    polygon([[3, 53], [-16, 56], [3, 59]], "#c2faff");
+  }
+  for (const side of [1, -1]) {
+    const mirror = (pts) => pts.map(([x, y]) => [x, 40 + side * y]);
+    polygon(mirror([[76, 6], [50, 23], [16, 40], [6, 38], [24, 12], [18, 6]]), "#354253");
+    polygon(mirror([[76, 6], [49, 21], [12, 38], [18, 31], [51, 12]]), "#95a5b2");
+    polygon(mirror([[30, 22], [34, 20], [23, 33], [17, 36]]), "#eb9a41");
+    polygon(mirror([[6, 10], [48, 10], [61, 15], [48, 21], [7, 21], [2, 18]]), "#45515e");
+    polygon(mirror([[10, 11], [46, 11], [55, 15], [10, 15]]), "#b3bfc3");
+    polygon(mirror([[3, 12], [6, 12], [6, 19], [3, 19]]), "#62d0f3");
+  }
+  polygon([[7, 32], [38, 24], [83, 27], [119, 39], [119, 41], [83, 53], [38, 56], [7, 48]], "#4d5d6d");
+  polygon([[9, 32], [39, 25], [82, 28], [118, 39], [78, 41], [25, 40]], "#c9d3d5");
+  polygon([[25, 40], [118, 40], [81, 48], [37, 51]], "#8796a1");
+  polygon([[45, 39], [53, 30], [71, 30], [90, 39], [73, 48], [53, 48]], "#202e3b");
+  polygon([[49, 39], [55, 32], [70, 32], [85, 39], [71, 45], [55, 45]], "#308aa3");
+  polygon([[53, 37], [56, 33], [69, 33], [75, 36], [59, 36]], "#a8ebf1");
+  ctx.restore();
+}
+
+function drawAsteroid(a) {
+  const points = asteroidPoints(a);
+  const cx = a.x + a.w / 2, cy = a.y + a.h / 2;
+  for (let i = 0; i < points.length; i++) {
+    const tip = points[i], neighbor = points[(i + points.length - 1) % points.length];
+    polygon([[cx, cy], neighbor, tip], a.color);
+  }
+  const c = Math.cos(a.rot), s = Math.sin(a.rot);
+  for (const crater of a.craters) {
+    const x = cx + crater.x * c - crater.y * s;
+    const y = cy + crater.x * s + crater.y * c;
+    ctx.fillStyle = "#684a3b";
+    ctx.beginPath(); ctx.arc(x, y, Math.max(2, crater.r), 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "#cb9969";
+    ctx.beginPath(); ctx.arc(x, y - 2, Math.max(1, crater.r - 2), 0, Math.PI * 2); ctx.fill();
+  }
+}
+
+function drawBoss(boss) {
+  ctx.save();
+  ctx.translate(boss.x, boss.y + boss.h / 2);
+  for (const side of [-1, 1]) {
+    const wing = (pts, color) => polygon(pts.map(([x, y]) => [x, side * y]), color);
+    wing([[16, 14], [47, 62], [26, 144], [5, 200], [15, 219], [75, 205], [121, 170], [131, 63], [104, 10]], "#352c53");
+    wing([[12, 201], [35, 140], [57, 80], [83, 72], [70, 159], [40, 193]], "#7d63a6");
+    wing([[13, 202], [51, 95], [57, 89], [32, 166]], "#cdb5dd");
+    wing([[112, 132], [136, 138], [139, 185], [115, 198]], "#5f379d");
+  }
+  polygon([[6, -18], [48, -62], [100, -52], [137, -29], [137, 29], [100, 52], [48, 62], [6, 18]], "#46405f");
+  ctx.fillStyle = "#251c39"; ctx.beginPath(); ctx.arc(79, 0, 28, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = "#9459c5"; ctx.lineWidth = 4; ctx.beginPath(); ctx.arc(79, 0, 23, 0, Math.PI * 2); ctx.stroke();
+  ctx.fillStyle = "#eb75d0"; ctx.beginPath(); ctx.arc(79, 0, 13, 0, Math.PI * 2); ctx.fill();
+  polygon([[0, -11], [52, -16], [63, -9], [63, 9], [52, 16], [0, 11]], "#252134");
+  ctx.restore();
+}
+
+function drawControls() {
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.font = "bold 23px system-ui, sans-serif";
+  for (const [action, [x, y]] of Object.entries(touchButtons)) {
+    ctx.fillStyle = "rgba(25,42,65,0.82)";
+    ctx.beginPath(); ctx.arc(x, y, touchRadius, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = "#628eb8"; ctx.lineWidth = 4; ctx.stroke();
+    ctx.fillStyle = "#f5f5f5"; ctx.fillText(action.toUpperCase(), x, y);
+  }
+  ctx.fillStyle = "rgba(25,42,65,0.84)";
+  ctx.beginPath(); ctx.roundRect(fireArea.x, fireArea.y, fireArea.w, fireArea.h, 24); ctx.fill();
+  ctx.strokeStyle = "#d05b5b"; ctx.lineWidth = 4;
+  ctx.beginPath(); ctx.roundRect(fireArea.x, fireArea.y, fireArea.w, fireArea.h, 24); ctx.stroke();
+  ctx.fillStyle = "#f5f5f5"; ctx.font = "bold 29px system-ui, sans-serif";
+  ctx.fillText("FIRE", fireArea.x + fireArea.w / 2, fireArea.y + fireArea.h / 2);
+}
+
+function draw() {
+  ctx.fillStyle = "#000";
+  ctx.fillRect(0, 0, W, H);
+  for (const layer of stars) {
+    ctx.fillStyle = layer.color;
+    for (const star of layer.items) {
+      const x = ((star.x - scrollX * layer.speed) % (W * 8) + W * 8) % (W * 8);
+      if (x < W + star.r) { ctx.beginPath(); ctx.arc(x, star.y, star.r, 0, Math.PI * 2); ctx.fill(); }
+    }
+  }
+  for (const asteroid of obstacles) if (asteroid.x > -400 && asteroid.x < W + 400) drawAsteroid(asteroid);
+  for (const boss of bosses) {
+    drawBoss(boss);
+    ctx.fillStyle = "#dc3c3c"; ctx.fillRect(boss.x, boss.y - 20, boss.w, 10);
+    ctx.fillStyle = "#00c853"; ctx.fillRect(boss.x, boss.y - 20, boss.w * boss.hp / boss.maxHp, 10);
+  }
+  ctx.fillStyle = "#3296ff";
+  for (const shot of bullets) ctx.fillRect(shot.x, shot.y, shot.w, shot.h);
+  ctx.fillStyle = "#dc3c3c";
+  for (const shot of bossBullets) { ctx.beginPath(); ctx.ellipse(shot.x, shot.y, 9, 8, 0, 0, Math.PI * 2); ctx.fill(); }
+  ctx.fillStyle = "#ff8c00";
+  for (const p of particles) { ctx.beginPath(); ctx.arc(p.x, p.y, 3, 0, Math.PI * 2); ctx.fill(); }
+  const moving = heldActions.size > 0 || keys.has("ArrowLeft") || keys.has("ArrowRight")
+    || keys.has("ArrowUp") || keys.has("ArrowDown") || keys.has("a") || keys.has("d") || keys.has("w") || keys.has("s");
+  drawShip(moving && !gameOver);
+  ctx.font = "bold 28px system-ui, sans-serif";
+  ctx.textAlign = "left"; ctx.textBaseline = "top"; ctx.fillStyle = "#ffff64";
+  ctx.fillText(`Score: ${score}`, 20, 20);
+  ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  for (const label of labels) { ctx.globalAlpha = Math.min(1, label.life * 2); ctx.fillText(label.text, label.x, label.y); }
+  ctx.globalAlpha = 1;
+  drawControls();
+  ctx.font = "18px system-ui, sans-serif"; ctx.fillStyle = "#f5f5f5";
+  ctx.fillText("ARROWS / WASD: MOVE", W / 4, H - 50);
+  ctx.fillText("SHIFT / RIGHT CLICK: FIRE", W * 3 / 4, H - 50);
+  if (gameOver) {
+    ctx.fillStyle = "rgba(0,0,0,0.52)"; ctx.fillRect(0, 0, W, H);
+    ctx.font = "bold 62px system-ui, sans-serif"; ctx.fillStyle = "#dc3c3c";
+    ctx.fillText("GAME OVER", W / 2, 700);
+    ctx.font = "bold 34px system-ui, sans-serif"; ctx.fillStyle = "#ffff64";
+    highScores.forEach((value, i) => ctx.fillText(`${i + 1}. ${value}`, W / 2, 820 + i * 70));
+    ctx.font = "25px system-ui, sans-serif"; ctx.fillStyle = "#fff";
+    ctx.fillText("Press SPACE or click/tap to restart", W / 2, 1230);
+  }
+}
+
+function actionAt(x, y) {
+  for (const [action, [cx, cy]] of Object.entries(touchButtons)) {
+    if ((x - cx) ** 2 + (y - cy) ** 2 <= touchRadius ** 2) return action;
+  }
+  if (x >= fireArea.x && x <= fireArea.x + fireArea.w && y >= fireArea.y && y <= fireArea.y + fireArea.h) return "fire";
+  return null;
+}
+
+function syncHeldActions() {
+  heldActions.clear();
+  for (const action of pointers.values()) if (action) heldActions.add(action);
+}
+
+function canvasPoint(event) {
+  const rect = canvas.getBoundingClientRect();
+  return [(event.clientX - rect.left) * W / rect.width, (event.clientY - rect.top) * H / rect.height];
+}
+
+canvas.addEventListener("pointerdown", (event) => {
+  event.preventDefault();
+  canvas.setPointerCapture(event.pointerId);
+  if (gameOver) resetGame();
+  if (event.pointerType === "mouse" && event.button === 2) { mouseFire = true; return; }
+  const [x, y] = canvasPoint(event);
+  const action = actionAt(x, y);
+  pointers.set(event.pointerId, action);
+  syncHeldActions();
+});
+canvas.addEventListener("pointermove", (event) => {
+  if (!pointers.has(event.pointerId)) return;
+  const [x, y] = canvasPoint(event);
+  const action = actionAt(x, y);
+  pointers.set(event.pointerId, action);
+  syncHeldActions();
+});
+function releasePointer(event) {
+  pointers.delete(event.pointerId);
+  syncHeldActions();
+  if (event.pointerType === "mouse" && event.button === 2) mouseFire = false;
+}
+canvas.addEventListener("pointerup", releasePointer);
+canvas.addEventListener("pointercancel", releasePointer);
+canvas.addEventListener("contextmenu", (event) => event.preventDefault());
+
+addEventListener("keydown", (event) => {
+  const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
+  if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", " "].includes(key)) event.preventDefault();
+  keys.add(key);
+  if (gameOver && key === " ") resetGame();
+});
+addEventListener("keyup", (event) => {
+  const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
+  keys.delete(key);
+});
+addEventListener("blur", () => { keys.clear(); heldActions.clear(); pointers.clear(); mouseFire = false; });
+
+function frame(now) {
+  if (!lastTime) lastTime = now;
+  accumulator += Math.min((now - lastTime) / 1000, 0.25);
+  lastTime = now;
+  const step = 1 / FPS;
+  const left = keys.has("ArrowLeft") || keys.has("a") || heldActions.has("left");
+  const right = keys.has("ArrowRight") || keys.has("d") || heldActions.has("right");
+  const up = keys.has("ArrowUp") || keys.has("w") || heldActions.has("up");
+  const down = keys.has("ArrowDown") || keys.has("s") || heldActions.has("down");
+  const mx = Number(right) - Number(left);
+  const my = Number(down) - Number(up);
+  const shooting = keys.has("Shift") || mouseFire || heldActions.has("fire");
+  while (accumulator >= step) { update(step, mx, my, shooting); accumulator -= step; }
+  draw();
+  requestAnimationFrame(frame);
+}
+
+resetGame();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

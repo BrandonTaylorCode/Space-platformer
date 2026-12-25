@@ -213,7 +213,11 @@ def reset_game():
     point_labels = []
     score = 0
     game_over = False
-    last_obstacle_x = VIRTUAL_WIDTH  # This cursor is in WORLD coordinates.
+    if VIRTUAL_WIDTH >= VIRTUAL_HEIGHT:
+        last_obstacle_x = max(player.right + round(VIRTUAL_HEIGHT * 0.32),
+                              round(VIRTUAL_WIDTH * 0.35))
+    else:
+        last_obstacle_x = VIRTUAL_WIDTH
     last_boss_score = 0
     player_cooldown = 0
     camera_shake = 0
@@ -404,8 +408,8 @@ def update_game(move_x, move_y, shooting):
             asteroid = spawn_asteroid(last_obstacle_x - scroll_x)
             obstacles.append(asteroid)
             if VIRTUAL_WIDTH >= VIRTUAL_HEIGHT:
-                gap = asteroid["rect"].width * 0.16 + random.uniform(
-                    VIRTUAL_WIDTH * 0.025, VIRTUAL_WIDTH * 0.05)
+                gap = asteroid["rect"].width * 0.08 + random.uniform(
+                    VIRTUAL_HEIGHT * 0.015, VIRTUAL_HEIGHT * 0.035)
                 last_obstacle_x += asteroid["rect"].width + round(gap)
             else:
                 last_obstacle_x += random.randint(150, 250)
